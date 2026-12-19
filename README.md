@@ -4,9 +4,6 @@
 
 The library ships with [seven dictionaries for six languages](#working-with-multiple-languages), including separate US and British English patterns. Its API draws on [Pyphen](https://doc.courtbouillon.org/pyphen/stable/api_reference.html). Hyphenation works offline without Python.
 
-> [!NOTE]
-> **Experimental.** The library has not yet been compiled or tested with Rattle. The examples below show expected results.
-
 ## Quick start
 
 Save this example as `src/main.rt` in a [Rattle project that depends on `rattle-hyphenation`](#add-rattle-hyphenation-to-a-rattle-project). The examples use [Rattle's Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md).
