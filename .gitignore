@@ -1,0 +1,8 @@
+# Local Rattle checkout and development container
+/source/
+/compose.yaml
+
+# Bazel output links and local configuration
+/bazel-*/
+/user.bazelrc
+.DS_Store

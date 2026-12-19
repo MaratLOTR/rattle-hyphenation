@@ -1,0 +1,126 @@
+#![dialect(Rust)]
+
+//! Dictionary-based word hyphenation. All public offsets and widths count Unicode scalars.
+
+mod patterns;
+
+#[cfg(test)]
+mod tests;
+
+use patterns::{Dictionary, Point};
+
+pub const LANGUAGES: [&str; 2] = ["en_US", "ru_RU"];
+
+#[derive(Debug)]
+pub enum Error {
+    UnknownLanguage,
+    Io(std::io::Error),
+    UnsupportedEncoding,
+    InvalidPattern(usize),
+    EmptyDictionary,
+}
+
+/// Resolve a locale to the canonical name of a bundled dictionary.
+pub fn language_fallback(language: &str) -> Option<&'static str> {
+    let name = language.to_ascii_lowercase().replace('-', "_");
+    let mut tag = name.as_str();
+    loop {
+        match tag {
+            "en_us" | "en" => return Some("en_US"),
+            "ru_ru" | "ru" => return Some("ru_RU"),
+            _ => match tag.rsplit_once('_') {
+                Some((parent, _)) => tag = parent,
+                None => return None,
+            },
+        }
+    }
+}
+
+/// Parse once and reuse across words. Both margins default to two characters.
+pub struct Hyphenator {
+    dictionary: Dictionary,
+    left: usize,
+    right: usize,
+}
+
+impl Hyphenator {
+    pub fn new(language: &str) -> Result<Self, Error> {
+        match language_fallback(language) {
+            Some("en_US") => Self::from_dic(include_str!("dictionaries/hyph_en_US.dic")),
+            Some("ru_RU") => Self::from_dic(include_str!("dictionaries/hyph_ru_RU.dic")),
+            _ => Err(Error::UnknownLanguage),
+        }
+    }
+
+    pub fn from_file(path: &str) -> Result<Self, Error> {
+        let text = std::fs::read_to_string(path).map_err(Error::Io)?;
+        Self::from_dic(text.as_str())
+    }
+
+    pub fn from_dic(text: &str) -> Result<Self, Error> {
+        Ok(Self {
+            dictionary: Dictionary::parse(text)?,
+            left: 2,
+            right: 2,
+        })
+    }
+
+    pub fn with_minima(mut self, left: usize, right: usize) -> Self {
+        self.left = left;
+        self.right = right;
+        self
+    }
+
+    fn points(&self, word: &str) -> Vec<Point> {
+        self.dictionary.points(word, self.left, self.right)
+    }
+
+    /// Return character positions from left to right, excluding the word edges.
+    pub fn positions(&self, word: &str) -> Vec<usize> {
+        self.points(word).into_iter().map(|p| p.position).collect()
+    }
+
+    pub fn inserted(&self, word: &str) -> String {
+        self.inserted_with(word, "-")
+    }
+
+    pub fn inserted_with(&self, word: &str, hyphen: &str) -> String {
+        let mut output = String::new();
+        let mut cursor = 0;
+        for point in self.points(word) {
+            // Overlapping spelling changes cannot both be applied to the same letters.
+            if point.start < cursor {
+                continue;
+            }
+            output.push_str(&word[cursor..point.start]);
+            output.push_str(point.before.as_str());
+            output.push_str(hyphen);
+            output.push_str(point.after.as_str());
+            cursor = point.end;
+        }
+        output.push_str(&word[cursor..]);
+        output
+    }
+
+    /// Yield splits from right to left, without a hyphen on the first part.
+    pub fn iterate<'a>(&'a self, word: &'a str) -> impl Iterator<Item = (String, String)> + 'a {
+        self.points(word).into_iter().rev().map(move |p| p.split(word))
+    }
+
+    pub fn wrap(&self, word: &str, width: usize) -> Option<(String, String)> {
+        self.wrap_with(word, width, "-")
+    }
+
+    /// The width includes the entire marker, even when it has multiple characters.
+    pub fn wrap_with(&self, word: &str, width: usize, hyphen: &str) -> Option<(String, String)> {
+        let available = width.checked_sub(hyphen.chars().count())?;
+        for point in self.points(word).into_iter().rev() {
+            if point.prefix_len <= available {
+                let (mut first, last) = point.split(word);
+                first.push_str(hyphen);
+                return Some((first, last));
+            }
+        }
+        None
+    }
+}

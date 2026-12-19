@@ -1,0 +1,112 @@
+use crate::{Error, Hyphenator, language_fallback};
+
+#[test]
+fn english_dictionary() {
+    let en = Hyphenator::new("EN-us").unwrap();
+    assert_eq!(en.positions("hyphenation"), vec![2usize, 6]);
+    assert_eq!(en.inserted("Hyphenation"), "Hy-phen-ation");
+    assert_eq!(en.inserted("DICTIONARY"), "DIC-TIO-NARY");
+    assert_eq!(en.inserted("extraordinary"), "ex-tra-or-di-nary");
+    assert_eq!(en.inserted("computer"), "com-put-er");
+    assert_eq!(en.inserted("typography"), "ty-pog-ra-phy");
+    assert_eq!(en.inserted("beautiful"), "beau-ti-ful");
+    assert_eq!(en.inserted("example"), "ex-am-ple");
+    assert_eq!(en.inserted("algorithm"), "al-go-rithm");
+    assert_eq!(en.inserted("hyphenate"), "hy-phen-ate");
+    assert_eq!(en.inserted("representation"), "rep-re-sen-ta-tion");
+    assert_eq!(en.inserted("internationalization"), "in-ter-na-tion-al-iza-tion");
+    assert_eq!(en.inserted("dictionaries"), "dic-tio-nar-ies");
+}
+
+#[test]
+fn russian_dictionary() {
+    let ru = Hyphenator::new("ru").unwrap();
+    assert_eq!(ru.positions("библиотека"), vec![3usize, 6, 8]);
+    assert_eq!(ru.inserted("библиотека"), "биб-лио-те-ка");
+    assert_eq!(ru.inserted("ПЕРЕНОСЫ"), "ПЕ-РЕ-НО-СЫ");
+    assert_eq!(ru.inserted("Программирование"), "Про-грам-ми-ро-ва-ние");
+    assert_eq!(ru.inserted("электрификация"), "элек-три-фи-ка-ция");
+    assert_eq!(ru.inserted("Москва"), "Моск-ва");
+    assert_eq!(ru.inserted("ёлочка"), "ёлоч-ка");
+    assert_eq!(ru.inserted("перенос"), "пе-ре-нос");
+    assert_eq!(ru.inserted("слова"), "сло-ва");
+    assert_eq!(ru.inserted("поезда"), "по-ез-да");
+    assert_eq!(ru.inserted("словарь"), "сло-варь");
+    assert_eq!(ru.inserted("английский"), "ан-глий-ский");
+    assert_eq!(ru.inserted("корабль"), "ко-рабль");
+    assert_eq!(ru.inserted("информационный"), "ин-фор-ма-ци-он-ный");
+}
+
+#[test]
+fn locale_fallback() {
+    assert_eq!(language_fallback("RU-ru_variant"), Some("ru_RU"));
+    assert_eq!(language_fallback("en_GB"), Some("en_US"));
+    assert_eq!(language_fallback("ru-Cyrl"), Some("ru_RU"));
+    assert!(matches!(Hyphenator::new("xx"), Err(Error::UnknownLanguage)));
+}
+
+#[test]
+fn all_splits_longest_first() {
+    let h = Hyphenator::from_dic("UTF-8\n.пе1ре1нос.").unwrap();
+    let mut splits = h.iterate("Перенос");
+    assert_eq!(splits.next(), Some(("Пере".to_string(), "нос".to_string())));
+    assert_eq!(splits.next(), Some(("Пе".to_string(), "ренос".to_string())));
+    assert!(splits.next().is_none());
+    assert_eq!(h.wrap("Перенос", 5), Some(("Пере-".to_string(), "нос".to_string())));
+    assert_eq!(h.wrap_with("Перенос", 5, "––"), Some(("Пе––".to_string(), "ренос".to_string())));
+    assert!(h.wrap("Перенос", 2).is_none());
+    assert!(h.wrap("Перенос", 0).is_none());
+    assert_eq!(h.inserted_with("Перенос", "\u{ad}"), "Пе\u{ad}ре\u{ad}нос");
+}
+
+#[test]
+fn higher_scores_override_shorter_rules_and_respect_anchors() {
+    let h = Hyphenator::from_dic("UTF-8\nb1c\nab2c\n.ab3cd.").unwrap();
+    assert_eq!(h.inserted("abcd"), "ab-cd");
+    assert_eq!(h.inserted("abcde"), "abcde");
+    assert_eq!(h.inserted("xabcd"), "xabcd");
+    assert_eq!(h.inserted("xbcd"), "xb-cd");
+}
+
+#[test]
+fn margins_and_short_words() {
+    let h = Hyphenator::from_dic("UTF-8\na1a").unwrap();
+    assert_eq!(h.inserted("aaaaaa"), "aa-a-a-aa");
+    assert_eq!(h.inserted("aaa"), "aaa");
+    assert!(h.positions("").is_empty());
+    assert!(h.positions("a").is_empty());
+    let strict = h.with_minima(3, 2);
+    assert_eq!(strict.inserted("aaaaaa"), "aaa-a-aa");
+    assert!(strict.wrap("aaaa", 100).is_none());
+}
+
+#[test]
+fn utf8_metadata_hex_escapes_and_expanding_lowercase() {
+    let h = Hyphenator::from_dic(
+        "\u{feff}UTF-8\r\n# note\r\n% test\r\nLEFTHYPHENMIN 4\r\n\r\n^^e91t\ni1\u{307}\n\u{307}1t",
+    ).unwrap().with_minima(1, 1);
+    assert_eq!(h.inserted("été"), "é-té");
+    assert_eq!(h.inserted("İt"), "İ-t");
+    assert_eq!(h.positions("İt"), vec![1usize]);
+}
+
+#[test]
+fn spelling_change_uses_replaced_prefix_width() {
+    let h = Hyphenator::from_dic("UTF-8\n.as1sz/sz=sz,2,3").unwrap();
+    assert_eq!(h.inserted("asszony"), "asz-szony");
+    assert_eq!(h.inserted("ASSZONY"), "ASZ-SZONY");
+    assert_eq!(h.positions("asszony"), vec![2usize]);
+    assert!(h.wrap("asszony", 3).is_none());
+    assert_eq!(h.wrap("asszony", 4), Some(("asz-".to_string(), "szony".to_string())));
+    assert_eq!(h.iterate("asszony").next(), Some(("asz".to_string(), "szony".to_string())));
+}
+
+#[test]
+fn invalid_dictionaries() {
+    assert!(matches!(Hyphenator::from_dic("UTF-8\n# comment"), Err(Error::EmptyDictionary)));
+    assert!(matches!(Hyphenator::from_dic("latin1\na1b"), Err(Error::UnsupportedEncoding)));
+    assert!(matches!(Hyphenator::from_dic("UTF-8\na1b\nc12d"), Err(Error::InvalidPattern(3))));
+    assert!(matches!(Hyphenator::from_dic("UTF-8\n^^zz1t"), Err(Error::InvalidPattern(2))));
+    assert!(matches!(Hyphenator::from_dic("UTF-8\nx1y/x=y,1,3"), Err(Error::InvalidPattern(2))));
+    assert!(matches!(Hyphenator::from_dic("UTF-8\nNEXTLEVEL"), Err(Error::InvalidPattern(2))));
+}

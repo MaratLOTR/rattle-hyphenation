@@ -1,0 +1,256 @@
+use crate::Error;
+use std::collections::HashMap;
+
+// A node is an index in rules. A single edge table avoids allocating a map per node.
+pub(crate) struct Dictionary {
+    edges: HashMap<(usize, char), usize>,
+    rules: Vec<Option<Rule>>,
+}
+
+struct Rule {
+    weights: Vec<u8>,
+    change: Option<Change>,
+}
+
+struct Change {
+    offset: usize,
+    cut: usize,
+    before: String,
+    after: String,
+}
+
+// The position and prefix length are scalar counts. Only start/end are UTF-8 byte offsets.
+pub(crate) struct Point {
+    pub(crate) position: usize,
+    pub(crate) prefix_len: usize,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) before: String,
+    pub(crate) after: String,
+}
+
+impl Point {
+    pub(crate) fn split(self, word: &str) -> (String, String) {
+        let mut first = (&word[..self.start]).to_string();
+        first.push_str(self.before.as_str());
+        let mut last = self.after;
+        last.push_str(&word[self.end..]);
+        (first, last)
+    }
+}
+
+fn decode_hex(line: &str) -> Option<String> {
+    let mut decoded = String::new();
+    let mut rest = line;
+    while let Some((head, tail)) = rest.split_once("^^") {
+        decoded.push_str(head);
+        let mut chars = tail.chars();
+        let high = chars.next()?.to_digit(16)?;
+        let low = chars.next()?.to_digit(16)?;
+        decoded.push(char::from_u32(high * 16 + low)?);
+        rest = &tail[2..];
+    }
+    decoded.push_str(rest);
+    Some(decoded)
+}
+
+impl Change {
+    // Hunspell numbers the first letter 1, ignoring a leading boundary dot.
+    fn parse(text: &str, letters: &[char]) -> Option<Self> {
+        let (replacement, range) = text.split_once(',')?;
+        let (before, after) = replacement.split_once('=')?;
+        let (index, count) = range.split_once(',')?;
+        let index = index.parse::<usize>().ok()?;
+        let cut = count.parse::<usize>().ok()?;
+        if index == 0 || after.contains('=') {
+            return None;
+        }
+        let offset = if letters[0] == '.' { index } else { index - 1 };
+        let mut limit = letters.len();
+        if letters[limit - 1] == '.' {
+            limit -= 1;
+        }
+        if offset > limit || cut > limit - offset {
+            return None;
+        }
+        Some(Self { offset, cut, before: before.to_string(), after: after.to_string() })
+    }
+}
+
+impl Dictionary {
+    pub(crate) fn parse(text: &str) -> Result<Self, Error> {
+        let mut lines = text.trim_start_matches('\u{feff}').lines();
+        let header = lines.next().ok_or(Error::EmptyDictionary)?.trim().to_ascii_lowercase();
+        if header != "utf-8" && header != "utf8" {
+            return Err(Error::UnsupportedEncoding);
+        }
+
+        let mut dictionary = Self { edges: HashMap::new(), rules: Vec::new() };
+        dictionary.rules.push(None);
+        for (i, raw) in lines.enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('%') || line.starts_with('#')
+                || line.starts_with("LEFTHYPHENMIN") || line.starts_with("RIGHTHYPHENMIN")
+                || line.starts_with("COMPOUNDLEFTHYPHENMIN") || line.starts_with("COMPOUNDRIGHTHYPHENMIN")
+            {
+                continue;
+            }
+            dictionary.add(line).ok_or(Error::InvalidPattern(i + 2))?;
+        }
+        if dictionary.edges.is_empty() {
+            return Err(Error::EmptyDictionary);
+        }
+        Ok(dictionary)
+    }
+
+    fn add(&mut self, line: &str) -> Option<()> {
+        if line == "NEXTLEVEL" {
+            return None;
+        }
+        let decoded = if line.contains("^^") { Some(decode_hex(line)?) } else { None };
+        let text = match &decoded {
+            Some(value) => value.as_str(),
+            None => line,
+        };
+        let (key, replacement) = match text.split_once('/') {
+            Some((head, tail)) => (head, Some(tail)),
+            None => (text, None),
+        };
+        let mut letters = Vec::new();
+        let mut weights = vec![0u8];
+        let mut was_digit = false;
+        for ch in key.chars() {
+            if let Some(value) = ch.to_digit(10) {
+                if was_digit {
+                    return None;
+                }
+                weights[letters.len()] = value as u8;
+                was_digit = true;
+            } else {
+                if ch.is_whitespace() || ch == '=' {
+                    return None;
+                }
+                letters.push(ch);
+                weights.push(0);
+                was_digit = false;
+            }
+        }
+        if letters.is_empty() {
+            return None;
+        }
+        let change = match replacement {
+            Some(value) => Some(Change::parse(value, &letters)?),
+            None => None,
+        };
+        if weights.iter().all(|w| *w == 0) {
+            return Some(());
+        }
+
+        let mut node = 0;
+        for ch in letters {
+            let edge = (node, ch);
+            node = match self.edges.get(&edge) {
+                Some(next) => *next,
+                None => {
+                    let next = self.rules.len();
+                    self.rules.push(None);
+                    self.edges.insert(edge, next);
+                    next
+                }
+            };
+        }
+        self.rules[node] = Some(Rule { weights, change });
+        Some(())
+    }
+
+    // Score the gaps in ".word.". Retain the winning rule and origin for spelling changes.
+    fn scores(&self, letters: &[char]) -> Vec<(u8, usize, usize)> {
+        let mut scores = vec![(0u8, 0usize, 0usize); letters.len() + 1];
+        for start in 0..letters.len() - 1 {
+            let mut node = 0;
+            for ch in &letters[start..] {
+                node = match self.edges.get(&(node, *ch)) {
+                    Some(next) => *next,
+                    None => break,
+                };
+                if let Some(rule) = &self.rules[node] {
+                    for (offset, weight) in rule.weights.iter().enumerate() {
+                        let slot = &mut scores[start + offset];
+                        if *weight >= slot.0 {
+                            *slot = (*weight, node, start);
+                        }
+                    }
+                }
+            }
+        }
+        scores
+    }
+
+    pub(crate) fn points(&self, word: &str, left: usize, right: usize) -> Vec<Point> {
+        let mut letters = vec!['.'];
+        letters.extend(word.to_lowercase().chars());
+        letters.push('.');
+
+        // A lowercase expansion such as İ -> i + combining dot has no internal word boundary.
+        let mut boundaries = vec![None];
+        let mut length = 0;
+        for (byte, ch) in word.char_indices() {
+            boundaries.push(Some((length, byte)));
+            for _ in ch.to_lowercase().skip(1) {
+                boundaries.push(None);
+            }
+            length += 1;
+        }
+        boundaries.push(Some((length, word.len())));
+
+        let mut points = Vec::new();
+        if length < 2 || left > length || right > length - left {
+            return points;
+        }
+        let scores = self.scores(&letters);
+        for gap in 2..boundaries.len() - 1 {
+            let (weight, node, origin) = scores[gap];
+            if weight % 2 == 0 {
+                continue;
+            }
+            let (position, byte) = match boundaries[gap] {
+                Some(pair) => pair,
+                None => continue,
+            };
+            if position < left || length - position < right {
+                continue;
+            }
+            let mut point = Point {
+                position, prefix_len: position, start: byte, end: byte,
+                before: String::new(), after: String::new(),
+            };
+            if let Some(change) = &self.rules[node].as_ref().unwrap().change {
+                let start = origin + change.offset;
+                let end = start + change.cut;
+                if end >= boundaries.len() {
+                    continue;
+                }
+                let (prefix, from) = match boundaries[start] {
+                    Some(pair) => pair,
+                    None => continue,
+                };
+                let to = match boundaries[end] {
+                    Some((_, byte_end)) => byte_end,
+                    None => continue,
+                };
+                point.start = from;
+                point.end = to;
+                if word.chars().any(|c| c.is_uppercase()) && !word.chars().any(|c| c.is_lowercase()) {
+                    point.before = change.before.to_uppercase();
+                    point.after = change.after.to_uppercase();
+                } else {
+                    point.before = change.before.clone();
+                    point.after = change.after.clone();
+                }
+                point.prefix_len = prefix + point.before.chars().count();
+            }
+            points.push(point);
+        }
+        points
+    }
+}

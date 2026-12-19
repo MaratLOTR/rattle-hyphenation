@@ -1,0 +1,2 @@
+try-import %workspace%/source/rattle/user.bazelrc
+test --test_output=errors

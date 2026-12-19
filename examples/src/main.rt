@@ -1,0 +1,16 @@
+#![dialect(Rust)]
+
+use zypher::Hyphenator;
+
+fn main() {
+    let ru = Hyphenator::new("ru-RU").unwrap();
+    println!("{}", ru.inserted("библиотека"));
+    if let Some((head, tail)) = ru.wrap("библиотека", 7) {
+        println!("{head}\n{tail}");
+    }
+
+    let en = Hyphenator::new("en").unwrap();
+    for (first, last) in en.iterate("Hyphenation") {
+        println!("{first} | {last}");
+    }
+}
