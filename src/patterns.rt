@@ -56,21 +56,36 @@ fn decode_hex(line: &str) -> Option<String> {
 
 impl Change {
     // Hunspell numbers the first letter 1, ignoring a leading boundary dot.
-    fn parse(text: &str, letters: &[char]) -> Option<Self> {
-        let (replacement, range) = text.split_once(',')?;
-        let (before, after) = replacement.split_once('=')?;
-        let (index, count) = range.split_once(',')?;
-        let index = index.parse::<usize>().ok()?;
-        let cut = count.parse::<usize>().ok()?;
-        if index == 0 || after.contains('=') {
-            return None;
-        }
-        let offset = if letters[0] == '.' { index } else { index - 1 };
+    fn parse(text: &str, letters: &[char], weights: &[u8]) -> Option<Self> {
+        let first = if letters[0] == '.' { 1usize } else { 0usize };
         let mut limit = letters.len();
         if letters[limit - 1] == '.' {
             limit -= 1;
         }
-        if offset > limit || cut > limit - offset {
+        if first >= limit {
+            return None;
+        }
+        let (replacement, offset, cut) = match text.split_once(',') {
+            Some((replacement, range)) => {
+                let (index, count) = range.split_once(',')?;
+                let offset = index.parse::<usize>().ok()?.checked_sub(1)? + first;
+                (replacement, offset, count.parse::<usize>().ok()?)
+            }
+            // The short form replaces the entire match, excluding boundary dots.
+            None => (text, first, limit - first),
+        };
+        let (before, after) = replacement.split_once('=')?;
+        if after.contains('=') || offset > limit || cut > limit - offset {
+            return None;
+        }
+        // A spelling change belongs to exactly one break, including either edge of the range.
+        let mut breaks = 0usize;
+        for weight in &weights[offset..offset + cut + 1] {
+            if *weight % 2 == 1 {
+                breaks += 1;
+            }
+        }
+        if breaks != 1 {
             return None;
         }
         Some(Self { offset, cut, before: before.to_string(), after: after.to_string() })
@@ -139,7 +154,7 @@ impl Dictionary {
             return None;
         }
         let change = match replacement {
-            Some(value) => Some(Change::parse(value, &letters)?),
+            Some(value) => Some(Change::parse(value, &letters, &weights)?),
             None => None,
         };
         if weights.iter().all(|w| *w == 0) {
@@ -224,7 +239,11 @@ impl Dictionary {
                 position, prefix_len: position, start: byte, end: byte,
                 before: String::new(), after: String::new(),
             };
-            if let Some(change) = &self.rules[node].as_ref().unwrap().change {
+            // Other odd weights in the same pattern still give ordinary breaks.
+            if let Some(change) = &self.rules[node].as_ref().unwrap().change
+                && gap >= origin + change.offset
+                && gap <= origin + change.offset + change.cut
+            {
                 let start = origin + change.offset;
                 let end = start + change.cut;
                 if end >= boundaries.len() {

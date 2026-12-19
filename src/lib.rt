@@ -8,8 +8,12 @@ mod patterns;
 mod tests;
 
 use patterns::{Dictionary, Point};
+use std::collections::HashMap;
 
-pub const LANGUAGES: [&str; 2] = ["en_US", "ru_RU"];
+/// The first dictionary for each language is the default for its bare code.
+pub const LANGUAGES: [&str; 7] = [
+    "en_US", "ru_RU", "en_GB", "es_ES", "fr_FR", "de_DE", "it_IT",
+];
 
 #[derive(Debug)]
 pub enum Error {
@@ -22,17 +26,65 @@ pub enum Error {
 
 /// Resolve a locale to the canonical name of a bundled dictionary.
 pub fn language_fallback(language: &str) -> Option<&'static str> {
-    let name = language.to_ascii_lowercase().replace('-', "_");
+    resolve(language, None)
+}
+
+fn normalized(language: &str) -> Option<String> {
+    let name = language.trim().to_ascii_lowercase().replace('-', "_");
+    for part in name.as_str().split('_') {
+        if part.is_empty() || !part.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+    }
+    Some(name)
+}
+
+fn resolve<'a>(language: &str, loaded: Option<&'a HashMap<String, Hyphenator>>) -> Option<&'a str> {
+    let name = normalized(language)?;
     let mut tag = name.as_str();
     loop {
-        match tag {
-            "en_us" | "en" => return Some("en_US"),
-            "ru_ru" | "ru" => return Some("ru_RU"),
-            _ => match tag.rsplit_once('_') {
-                Some((parent, _)) => tag = parent,
-                None => return None,
-            },
+        if let Some(entries) = loaded {
+            if let Some((key, _)) = entries.get_key_value(tag) {
+                return Some(key.as_str());
+            }
         }
+        for code in LANGUAGES {
+            if code.eq_ignore_ascii_case(tag) {
+                return Some(code);
+            }
+            if let Some((base, _)) = code.split_once('_') && base.eq_ignore_ascii_case(tag) {
+                return Some(code);
+            }
+        }
+        tag = tag.rsplit_once('_')?.0;
+    }
+}
+
+/// A local cache. Only requested dictionaries are parsed, once per resolved locale.
+pub struct Catalog {
+    entries: HashMap<String, Hyphenator>,
+}
+
+impl Catalog {
+    pub fn new() -> Self {
+        Self { entries: HashMap::new() }
+    }
+
+    /// Add or replace one locale in this catalog, keeping other catalogs independent.
+    pub fn register(&mut self, language: &str, dictionary: Hyphenator) -> Result<(), Error> {
+        let key = normalized(language).ok_or(Error::UnknownLanguage)?;
+        self.entries.insert(key, dictionary);
+        Ok(())
+    }
+
+    pub fn get(&mut self, language: &str) -> Result<&Hyphenator, Error> {
+        let code = resolve(language, Some(&self.entries)).ok_or(Error::UnknownLanguage)?;
+        let key = code.to_ascii_lowercase();
+        if !self.entries.contains_key(key.as_str()) {
+            let dictionary = Hyphenator::from_bundled(code)?;
+            self.entries.insert(key.clone(), dictionary);
+        }
+        self.entries.get(key.as_str()).ok_or(Error::UnknownLanguage)
     }
 }
 
@@ -45,11 +97,21 @@ pub struct Hyphenator {
 
 impl Hyphenator {
     pub fn new(language: &str) -> Result<Self, Error> {
-        match language_fallback(language) {
-            Some("en_US") => Self::from_dic(include_str!("dictionaries/hyph_en_US.dic")),
-            Some("ru_RU") => Self::from_dic(include_str!("dictionaries/hyph_ru_RU.dic")),
-            _ => Err(Error::UnknownLanguage),
-        }
+        Self::from_bundled(language_fallback(language).ok_or(Error::UnknownLanguage)?)
+    }
+
+    fn from_bundled(code: &str) -> Result<Self, Error> {
+        let text = match code {
+            "en_US" => include_str!("dictionaries/hyph_en_US.dic"),
+            "ru_RU" => include_str!("dictionaries/hyph_ru_RU.dic"),
+            "en_GB" => include_str!("dictionaries/hyph_en_GB.dic"),
+            "es_ES" => include_str!("dictionaries/hyph_es_ES.dic"),
+            "fr_FR" => include_str!("dictionaries/hyph_fr_FR.dic"),
+            "de_DE" => include_str!("dictionaries/hyph_de_DE.dic"),
+            "it_IT" => include_str!("dictionaries/hyph_it_IT.dic"),
+            _ => return Err(Error::UnknownLanguage),
+        };
+        Self::from_dic(text)
     }
 
     pub fn from_file(path: &str) -> Result<Self, Error> {

@@ -1,4 +1,4 @@
-use crate::{Error, Hyphenator, language_fallback};
+use crate::{Catalog, Error, Hyphenator, LANGUAGES, language_fallback};
 
 #[test]
 fn english_dictionary() {
@@ -40,9 +40,76 @@ fn russian_dictionary() {
 #[test]
 fn locale_fallback() {
     assert_eq!(language_fallback("RU-ru_variant"), Some("ru_RU"));
-    assert_eq!(language_fallback("en_GB"), Some("en_US"));
+    assert_eq!(language_fallback("en_GB"), Some("en_GB"));
+    assert_eq!(language_fallback("EN-gb_variant"), Some("en_GB"));
+    assert_eq!(language_fallback("en"), Some("en_US"));
+    assert_eq!(language_fallback("en-CA"), Some("en_US"));
+    assert_eq!(language_fallback("es-MX"), Some("es_ES"));
+    assert_eq!(language_fallback("fr-CA"), Some("fr_FR"));
     assert_eq!(language_fallback("ru-Cyrl"), Some("ru_RU"));
+    assert!(language_fallback("fr--CA").is_none());
+    assert!(language_fallback("").is_none());
     assert!(matches!(Hyphenator::new("xx"), Err(Error::UnknownLanguage)));
+    for code in LANGUAGES {
+        assert_eq!(language_fallback(code), Some(code));
+    }
+}
+
+#[test]
+fn regional_english_and_exceptions() {
+    let mut catalog = Catalog::new();
+    assert_eq!(catalog.get("en").unwrap().inserted("computer"), "com-put-er");
+    let gb = catalog.get("en-GB").unwrap();
+    assert_eq!(gb.inserted("computer"), "com-puter");
+    assert_eq!(gb.inserted("University"), "Uni-ver-sity");
+    assert_eq!(gb.inserted("manuscripts"), "ma-nu-scripts");
+    assert_eq!(catalog.get("EN_gb_variant").unwrap().inserted("however"), "how-ever");
+    assert_eq!(catalog.get("en-US").unwrap().inserted("however"), "how-ev-er");
+    assert_eq!(catalog.entries.len(), 2usize);
+}
+
+#[test]
+fn european_dictionaries() {
+    let es = Hyphenator::new("es").unwrap();
+    assert_eq!(es.inserted("español"), "es-pa-ñol");
+    assert_eq!(es.inserted("programación"), "pro-gra-ma-ción");
+    let fr = Hyphenator::new("fr-FR").unwrap();
+    assert_eq!(fr.inserted("bibliothèque"), "bi-blio-thèque");
+    assert_eq!(fr.inserted("Éducation"), "Édu-ca-tion");
+    let de = Hyphenator::new("de").unwrap();
+    assert_eq!(de.inserted("Silbentrennung"), "Sil-ben-tren-nung");
+    assert_eq!(de.inserted("Wörterbuch"), "Wör-ter-buch");
+    let it = Hyphenator::new("it-IT").unwrap();
+    assert_eq!(it.inserted("università"), "uni-ver-si-tà");
+    assert_eq!(it.inserted("programmazione"), "pro-gram-ma-zio-ne");
+}
+
+#[test]
+fn custom_languages_are_local_and_override_only_their_tag() {
+    let mut catalog = Catalog::new();
+    catalog.register("xx-Latn", Hyphenator::from_dic("UTF-8\nab1cd").unwrap()).unwrap();
+    assert_eq!(catalog.get("XX_latn-XX").unwrap().inserted("abcd"), "ab-cd");
+    assert!(matches!(catalog.get("xx-Cyrl"), Err(Error::UnknownLanguage)));
+    catalog.register("en-GB", Hyphenator::from_dic("UTF-8\nco1mputer").unwrap()).unwrap();
+    assert_eq!(catalog.get("en_gb").unwrap().inserted("computer"), "co-mputer");
+    assert_eq!(catalog.get("en").unwrap().inserted("computer"), "com-put-er");
+    let mut other = Catalog::new();
+    assert!(matches!(other.get("xx-Latn"), Err(Error::UnknownLanguage)));
+    assert_eq!(other.get("en-GB").unwrap().inserted("computer"), "com-puter");
+}
+
+#[test]
+fn registration_replaces_cached_locale_and_its_aliases() {
+    let mut catalog = Catalog::new();
+    assert_eq!(catalog.get("en").unwrap().inserted("computer"), "com-put-er");
+    let replacement = Hyphenator::from_dic("UTF-8\nco1mputer").unwrap();
+    catalog.register("EN-us", replacement).unwrap();
+    assert_eq!(catalog.get("en_US").unwrap().inserted("computer"), "co-mputer");
+    assert_eq!(catalog.get("en-CA").unwrap().inserted("computer"), "co-mputer");
+    let invalid = Hyphenator::from_dic("UTF-8\nab1cd").unwrap();
+    assert!(matches!(catalog.register("en--US", invalid), Err(Error::UnknownLanguage)));
+    assert_eq!(catalog.entries.len(), 1usize);
+    assert_eq!(catalog.get("en").unwrap().inserted("computer"), "co-mputer");
 }
 
 #[test]
@@ -102,11 +169,41 @@ fn spelling_change_uses_replaced_prefix_width() {
 }
 
 #[test]
+fn spelling_change_only_applies_inside_its_range() {
+    let h = Hyphenator::from_dic("UTF-8\nab1cd3de/dx=,4,1").unwrap();
+    assert_eq!(h.positions("abcdde"), vec![2usize, 4]);
+    assert_eq!(h.inserted("abcdde"), "ab-cdx-de");
+    let mut splits = h.iterate("abcdde");
+    assert_eq!(splits.next(), Some(("abcdx".to_string(), "de".to_string())));
+    assert_eq!(splits.next(), Some(("ab".to_string(), "cdde".to_string())));
+    assert_eq!(h.wrap("abcdde", 3), Some(("ab-".to_string(), "cdde".to_string())));
+}
+
+#[test]
+fn short_spelling_change_excludes_boundary_dots() {
+    let h = Hyphenator::from_dic("UTF-8\nf1f/ff=f\n.а1б./ав=б").unwrap().with_minima(1, 1);
+    assert_eq!(h.inserted("Schiffahrt"), "Schiff-fahrt");
+    assert_eq!(h.inserted("аб"), "ав-б");
+}
+
+#[test]
+fn spelling_change_requires_one_break_in_its_range() {
+    let two = Hyphenator::from_dic("UTF-8\nab1c1de/x=y");
+    assert!(matches!(two, Err(Error::InvalidPattern(2))));
+    let outside = Hyphenator::from_dic("UTF-8\nab1cde/x=y,4,1");
+    assert!(matches!(outside, Err(Error::InvalidPattern(2))));
+    let left_edge = Hyphenator::from_dic("UTF-8\nab1cde/=cc,3,1").unwrap();
+    assert_eq!(left_edge.inserted("abcde"), "ab-ccde");
+}
+
+#[test]
 fn invalid_dictionaries() {
     assert!(matches!(Hyphenator::from_dic("UTF-8\n# comment"), Err(Error::EmptyDictionary)));
     assert!(matches!(Hyphenator::from_dic("latin1\na1b"), Err(Error::UnsupportedEncoding)));
     assert!(matches!(Hyphenator::from_dic("UTF-8\na1b\nc12d"), Err(Error::InvalidPattern(3))));
     assert!(matches!(Hyphenator::from_dic("UTF-8\n^^zz1t"), Err(Error::InvalidPattern(2))));
     assert!(matches!(Hyphenator::from_dic("UTF-8\nx1y/x=y,1,3"), Err(Error::InvalidPattern(2))));
+    assert!(matches!(Hyphenator::from_dic("UTF-8\nx1y/x=y,0,1"), Err(Error::InvalidPattern(2))));
+    assert!(matches!(Hyphenator::from_dic("UTF-8\nx1y/x=y,1"), Err(Error::InvalidPattern(2))));
     assert!(matches!(Hyphenator::from_dic("UTF-8\nNEXTLEVEL"), Err(Error::InvalidPattern(2))));
 }
