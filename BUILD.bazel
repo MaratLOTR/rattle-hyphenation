@@ -1,13 +1,13 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
-    name = "zypher",
+    name = "hyphen",
     visibility = ["//visibility:public"],
     deps = ["@rattle//library/std"],
 )
 
 rattle_test(
-    name = "zypher_test",
+    name = "hyphen_test",
     size = "small",
-    crate = ":zypher",
+    crate = ":hyphen",
 )

@@ -1,20 +1,20 @@
-# Zypher
+# rattle-hyphenation
 
-Zypher is a word hyphenation library for [Rattle](https://github.com/anthropics/rattle). It finds possible breaks in a word and picks one that fits the space left on a line.
+`rattle-hyphenation` is a word hyphenation library for [Rattle](https://github.com/anthropics/rattle). It finds possible breaks in a word and picks one that fits the space left on a line.
 
-Zypher ships with [seven dictionaries for six languages](#working-with-multiple-languages), including separate US and British English patterns. Its API draws on [Pyphen](https://doc.courtbouillon.org/pyphen/stable/api_reference.html). Hyphenation works offline without Python.
+The library ships with [seven dictionaries for six languages](#working-with-multiple-languages), including separate US and British English patterns. Its API draws on [Pyphen](https://doc.courtbouillon.org/pyphen/stable/api_reference.html). Hyphenation works offline without Python.
 
 > [!NOTE]
-> **Experimental.** Zypher has not yet been compiled or tested with Rattle. The examples below show expected results.
+> **Experimental.** The library has not yet been compiled or tested with Rattle. The examples below show expected results.
 
 ## Quick start
 
-Save this example as `src/main.rt` in a [Rattle project that depends on Zypher](#add-zypher-to-a-rattle-project). The examples use [Rattle's Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md).
+Save this example as `src/main.rt` in a [Rattle project that depends on `rattle-hyphenation`](#add-rattle-hyphenation-to-a-rattle-project). The examples use [Rattle's Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md).
 
 ```rust
 #![dialect(Rust)]
 
-use zypher::Hyphenator;
+use hyphen::Hyphenator;
 
 fn main() {
     let en = Hyphenator::new("en-US").unwrap();
@@ -36,19 +36,19 @@ ation
 
 Each call to `Hyphenator::new(tag)` parses the selected dictionary into a prefix tree. Reuse the same instance across words. For multilingual text, a `Catalog` caches dictionaries as you need them.
 
-## Add Zypher to a Rattle project
+## Add rattle-hyphenation to a Rattle project
 
-Start with a working Rattle and Bazel setup. Place a checkout of this repository in `vendor/zypher` under your project's root. Keep the existing Rattle configuration and add the following to your root `MODULE.bazel`.
+Start with a working Rattle and Bazel setup. Place a checkout of this repository in `vendor/rattle-hyphenation` under your project's root. Keep the existing Rattle configuration and add the following to your root `MODULE.bazel`.
 
 ```starlark
-bazel_dep(name = "zypher")
+bazel_dep(name = "rattle-hyphenation")
 local_path_override(
-    module_name = "zypher",
-    path = "vendor/zypher",
+    module_name = "rattle-hyphenation",
+    path = "vendor/rattle-hyphenation",
 )
 ```
 
-Add `@zypher//:zypher` to the dependencies of your `rattle_binary` or `rattle_library` target. A minimal `BUILD.bazel` for the quick start looks like this.
+Add `@rattle-hyphenation//:hyphen` to the dependencies of your `rattle_binary` or `rattle_library` target. A minimal `BUILD.bazel` for the quick start looks like this.
 
 ```starlark
 load("@rattle//bazel:rules.bzl", "rattle_binary")
@@ -57,12 +57,12 @@ rattle_binary(
     name = "app",
     deps = [
         "@rattle//library/std",
-        "@zypher//:zypher",
+        "@rattle-hyphenation//:hyphen",
     ],
 )
 ```
 
-Run `bazel run //:app` from your project's root. To work on Zypher itself, see [Build and test](#build-and-test).
+Run `bazel run //:app` from your project's root. To work on the library itself, see [Build and test](#build-and-test).
 
 ## Word API
 
@@ -76,11 +76,11 @@ Run `bazel run //:app` from your project's root. To work on Zypher itself, see [
 | `h.wrap_with(word, width, marker)` | Counts the full marker toward the width and appends it to the first part. |
 | `h.with_minima(left, right)` | Consumes the hyphenator and returns it with new minimum lengths on either side of a break. Both default to 2. |
 
-Positions, widths and minimum lengths count Unicode scalar values. A combining mark counts separately. For proportional fonts, use `iterate` and measure each candidate with your text renderer. Zypher matches words in lowercase, preserves the original case and skips Unicode normalization.
+Positions, widths and minimum lengths count Unicode scalar values. A combining mark counts separately. For proportional fonts, use `iterate` and measure each candidate with your text renderer. The library matches words in lowercase, preserves the original case and skips Unicode normalization.
 
 ## Working with multiple languages
 
-`zypher::LANGUAGES` lists the bundled dictionaries. Each file is embedded at build time. A `Catalog` parses a dictionary on first use and shares it across tags that resolve to the same entry.
+`hyphen::LANGUAGES` lists the bundled dictionaries. Each file is embedded at build time. A `Catalog` parses a dictionary on first use and shares it across tags that resolve to the same entry.
 
 | Language | Example tag | Dictionary | Example result |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@ Positions, widths and minimum lengths count Unicode scalar values. A combining m
 ```rust
 #![dialect(Rust)]
 
-use zypher::{Catalog, Hyphenator};
+use hyphen::{Catalog, Hyphenator};
 
 fn main() {
     let mut catalog = Catalog::new();
@@ -112,7 +112,7 @@ fn main() {
 
 Lookup ignores case and treats `-` and `_` alike. It tries the full tag first, then drops one component at a time from the right. For example, `en-GB-variant` resolves to `en_GB`, while `en-CA` falls back to `en` and selects `en_US`.
 
-- `zypher::language_fallback(tag)` returns the canonical bundled code or `None`.
+- `hyphen::language_fallback(tag)` returns the canonical bundled code or `None`.
 - `catalog.register(tag, h)` adds or replaces a dictionary in that catalog. At each lookup step, a registration takes precedence over a bundled match. Register a full tag for a regional override or a short code for a language default.
 - `catalog.get(tag)` takes `&mut self` and returns a borrowed `&Hyphenator` on success. Finish using that reference before looking up another language in the same catalog.
 
@@ -141,11 +141,11 @@ All three `Hyphenator` constructors return `Result<Hyphenator, Error>`. The [err
 
 The reference toolchain is [Rattle at 3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle) with [Bazel 9.3.1](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/.bazelversion) on x86-64 Linux with AVX2. Follow the [upstream setup guide](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#getting-started) to prepare Rattle first.
 
-Place the prepared `anthropics/rattle` checkout at `source/` so that `source/rattle/MODULE.bazel` exists. If you keep it elsewhere, adjust the paths in [MODULE.bazel](MODULE.bazel) and [.bazelrc](.bazelrc). From the root of Zypher, run these commands.
+Place the prepared `anthropics/rattle` checkout at `source/` so that `source/rattle/MODULE.bazel` exists. If you keep it elsewhere, adjust the paths in [MODULE.bazel](MODULE.bazel) and [.bazelrc](.bazelrc). From the repository root, run these commands.
 
 ```sh
-bazel build //:zypher
-bazel test //:zypher_test
+bazel build //:hyphen
+bazel test //:hyphen_test
 bazel run //examples:demo
 ```
 
@@ -161,7 +161,7 @@ Hy | phenation
 
 ## License and dictionary sources
 
-**No license has been selected for the Zypher source code.** The third-party dictionaries retain their own notices and terms.
+The library's source code is licensed under the [MIT License](LICENSE). The third-party dictionaries retain their own notices and terms.
 
 - The US English and Russian dictionaries come unchanged from LibreOffice. See the [English source](https://github.com/LibreOffice/dictionaries/blob/master/en/hyph_en_US.dic) and [notice](src/dictionaries/README_hyph_en_US.txt), and the [Russian source](https://github.com/LibreOffice/dictionaries/blob/master/ru_RU/hyph_ru_RU.dic) and [notice](src/dictionaries/README_ru_RU.txt).
 - British English, French, German, Italian and Spanish patterns come from [tex-hyphen at 5684c0f](https://github.com/hyphenation/tex-hyphen/tree/5684c0f51c0b81133db2efbe60a408b4155a3ff5/hyph-utf8/tex/generic/hyph-utf8/patterns/tex). Each dictionary header includes the upstream file link, copyright and MIT or MIT/X11 terms. The conversion writes one pattern per line and encodes the eight British English exceptions as whole-word patterns with weights 8 and 9.

@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use zypher::Hyphenator;
+use hyphen::Hyphenator;
 
 fn main() {
     let ru = Hyphenator::new("ru-RU").unwrap();

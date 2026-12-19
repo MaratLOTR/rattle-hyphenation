@@ -1,4 +1,4 @@
-module(name = "zypher")
+module(name = "rattle-hyphenation")
 
 bazel_dep(name = "rattle")
 local_path_override(
