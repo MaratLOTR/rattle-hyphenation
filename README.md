@@ -1,74 +1,44 @@
 # Zypher
 
-A Rattle library for word hyphenation in English (US and UK), French, German, Italian, Russian and Spanish.
+Zypher is a word hyphenation library for [Rattle](https://github.com/anthropics/rattle). It finds possible breaks in a word and picks one that fits the space left on a line.
 
-Zypher расставляет возможные переносы внутри слова и подбирает разрыв под заданную ширину строки. Интерфейс основан на [Pyphen](https://doc.courtbouillon.org/pyphen/stable/api_reference.html). Словари встроены в библиотеку, Python для работы не нужен.
+Zypher ships with [seven dictionaries for six languages](#working-with-multiple-languages), including separate US and British English patterns. Its API draws on [Pyphen](https://doc.courtbouillon.org/pyphen/stable/api_reference.html). Hyphenation works offline without Python.
 
-**Статус** — экспериментальная версия. Сборка и тесты на Rattle пока не запускались. Исходники написаны на [диалекте Rust языка Rattle](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md).
+> [!NOTE]
+> **Experimental.** Zypher has not yet been compiled or tested with Rattle. The examples below show expected results.
 
-## Пример
+## Quick start
 
-```rattle
+Save this example as `src/main.rt` in a [Rattle project that depends on Zypher](#add-zypher-to-a-rattle-project). The examples use [Rattle's Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md).
+
+```rust
 #![dialect(Rust)]
 
 use zypher::Hyphenator;
 
 fn main() {
-    let ru = Hyphenator::new("ru-RU").unwrap();
-    assert_eq!(ru.positions("библиотека"), vec![3usize, 6, 8]);
-    assert_eq!(ru.inserted("библиотека"), "биб-лио-те-ка");
-    assert_eq!(ru.inserted_with("перенос", "·"), "пе·ре·нос");
-
-    let (first, rest) = ru.wrap("библиотека", 7).unwrap();
-    assert_eq!(first, "библио-");
-    assert_eq!(rest, "тека");
-
-    let en = Hyphenator::new("en").unwrap();
+    let en = Hyphenator::new("en-US").unwrap();
+    assert_eq!(en.positions("Hyphenation"), vec![2usize, 6]);
     assert_eq!(en.inserted("Hyphenation"), "Hy-phen-ation");
+
+    // Seven characters fit on the line, including the hyphen.
+    let (head, tail) = en.wrap("Hyphenation", 7).unwrap();
+    println!("{head}\n{tail}");
 }
 ```
 
-Для одного языка создайте `Hyphenator` один раз и используйте его для всех слов. При создании экземпляра библиотека разбирает шаблоны и строит префиксное дерево.
+Expected output
 
-## Несколько языков
-
-Все семь словарей входят в сборку. `Catalog` разбирает каждый встроенный словарь при первом обращении и хранит его до удаления каталога. Псевдонимы одного языка используют одно дерево.
-
-```rattle
-#![dialect(Rust)]
-
-use zypher::{Catalog, Hyphenator};
-
-fn main() {
-    let mut catalog = Catalog::new();
-    assert_eq!(catalog.get("en").unwrap().inserted("computer"), "com-put-er");
-    assert_eq!(catalog.get("en-GB").unwrap().inserted("computer"), "com-puter");
-    assert_eq!(catalog.get("fr-CA").unwrap().inserted("bibliothèque"), "bi-blio-thèque");
-
-    // Минимальный словарь для демонстрации регистрации.
-    let nl = Hyphenator::from_dic("UTF-8\n.let1ter1gre1pen.").unwrap();
-    catalog.register("nl", nl).unwrap();
-    assert_eq!(catalog.get("nl-NL").unwrap().inserted("lettergrepen"), "let-ter-gre-pen");
-}
+```text
+Hyphen-
+ation
 ```
 
-Для внешнего словаря передайте в `register` результат `Hyphenator::from_file(path)` после обработки ошибки. Регистрируйте точный код для одного региона или короткий код для общего варианта. Регистрация меняет только текущий каталог. Встроенный список `LANGUAGES` остаётся прежним.
+Each call to `Hyphenator::new(tag)` parses the selected dictionary into a prefix tree. Reuse the same instance across words. For multilingual text, a `Catalog` caches dictionaries as you need them.
 
-Поиск начинается с точного кода. Затем отбрасывается по одной части справа, например `en-GB-variant` → `en_GB` → `en`. На каждом шаге приоритет у зарегистрированного словаря. Для короткого кода используется первый соответствующий словарь в `LANGUAGES`. Для неизвестного языка возвращается `Error::UnknownLanguage`. Регистр букв и выбор разделителя `-` или `_` несущественны.
+## Add Zypher to a Rattle project
 
-| Код | Словарь по умолчанию | Пример |
-| --- | --- | --- |
-| `ru` | `ru_RU` | биб-лио-те-ка |
-| `en`, `en-US` | `en_US` | com-put-er |
-| `en-GB` | `en_GB` | com-puter |
-| `es` | `es_ES` | pro-gra-ma-ción |
-| `fr` | `fr_FR` | bi-blio-thèque |
-| `de` | `de_DE` | Wör-ter-buch |
-| `it` | `it_IT` | pro-gram-ma-zio-ne |
-
-## Подключение к проекту
-
-Для проекта с уже настроенным [Rattle](https://github.com/anthropics/rattle/tree/main/rattle) разместите копию Zypher в `vendor/zypher`. Добавьте в корневой `MODULE.bazel` следующие строки, сохранив существующую настройку `rattle`.
+Start with a working Rattle and Bazel setup. Place a checkout of this repository in `vendor/zypher` under your project's root. Keep the existing Rattle configuration and add the following to your root `MODULE.bazel`.
 
 ```starlark
 bazel_dep(name = "zypher")
@@ -78,56 +48,100 @@ local_path_override(
 )
 ```
 
-В правиле `rattle_binary` или `rattle_library` укажите обе зависимости.
+Add `@zypher//:zypher` to the dependencies of your `rattle_binary` or `rattle_library` target. A minimal `BUILD.bazel` for the quick start looks like this.
 
 ```starlark
-deps = [
-    "@rattle//library/std",
-    "@zypher//:zypher",
-],
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "app",
+    deps = [
+        "@rattle//library/std",
+        "@zypher//:zypher",
+    ],
+)
 ```
 
-Импортируйте `use zypher::Hyphenator;` в файле `.rt`. Полный пример есть в [examples/src/main.rt](examples/src/main.rt).
+Run `bazel run //:app` from your project's root. To work on Zypher itself, see [Build and test](#build-and-test).
 
-## API
+## Word API
 
-| Вызов | Результат |
+| Method | Result |
 | --- | --- |
-| `Hyphenator::new("ru")` | Новый экземпляр для встроенного языка из `zypher::LANGUAGES`. |
-| `language_fallback(tag)` | Канонический код встроенного словаря или `None`. Например, `en-GB` даёт `en_GB`, а `en-CA` даёт `en_US`. |
-| `Catalog::new()` | Пустой локальный кеш с доступом к встроенным словарям. |
-| `catalog.get(tag)` | Ссылка на выбранный `Hyphenator`. Наполняет кеш, поэтому требует `&mut self`. |
-| `catalog.register(tag, h)` | Добавляет или заменяет словарь для конкретного кода. |
-| `Hyphenator::from_dic(text)` | Разбор UTF-8-словаря из строки. |
-| `Hyphenator::from_file(path)` | Чтение и разбор файла `.dic`. |
-| `h.with_minima(left, right)` | Задаёт минимальные длины начала и конца слова. Возвращает изменённый экземпляр. По умолчанию обе равны 2. |
-| `h.positions(word)` | Позиции разрывов по возрастанию. Позиция 3 означает разрыв после третьего символа. |
-| `h.inserted(word)` | Все переносы с дефисом. Метод `inserted_with(word, marker)` позволяет выбрать другой знак. |
-| `h.iterate(word)` | Итератор пар строк от правого разрыва к левому, без дефиса. |
-| `h.wrap(word, width)` | Первая подходящая пара в том же порядке с дефисом в конце первой части или `None`. Метод `wrap_with(word, width, marker)` учитывает длину всего маркера. |
+| `h.positions(word)` | A `Vec<usize>` of break positions in ascending order. Position 3 means the break follows the third character. |
+| `h.inserted(word)` | A string with a hyphen at each break. |
+| `h.inserted_with(word, marker)` | Uses your marker, such as `"\u{ad}"` for a soft hyphen. |
+| `h.iterate(word)` | An iterator of `(String, String)` pairs, from the rightmost break to the leftmost, without an added marker. |
+| `h.wrap(word, width)` | The first split in that order whose first part fits with a trailing hyphen, or `None` if no split fits. |
+| `h.wrap_with(word, width, marker)` | Counts the full marker toward the width and appends it to the first part. |
+| `h.with_minima(left, right)` | Consumes the hyphenator and returns it with new minimum lengths on either side of a break. Both default to 2. |
 
-Позиции и ширина измеряются в скалярных значениях Unicode. Для разметки текста с комбинируемыми знаками или шрифтами переменной ширины учитывайте, что это не число графем или пикселей. Библиотека сохраняет исходный регистр и не выполняет нормализацию Unicode.
+Positions, widths and minimum lengths count Unicode scalar values. A combining mark counts separately. For proportional fonts, use `iterate` and measure each candidate with your text renderer. Zypher matches words in lowercase, preserves the original case and skips Unicode normalization.
 
-## Свои словари
+## Working with multiple languages
 
-```rattle
-let h = Hyphenator::from_dic("UTF-8\n.пе1ре1нос.\n").unwrap().with_minima(3, 2);
-assert_eq!(h.inserted("перенос"), "пере-нос");
+`zypher::LANGUAGES` lists the bundled dictionaries. Each file is embedded at build time. A `Catalog` parses a dictionary on first use and shares it across tags that resolve to the same entry.
+
+| Language | Example tag | Dictionary | Example result |
+| --- | --- | --- | --- |
+| English (US) | `en`, `en-US` | [`en_US`](src/dictionaries/hyph_en_US.dic) | com-put-er |
+| English (UK) | `en-GB` | [`en_GB`](src/dictionaries/hyph_en_GB.dic) | com-puter |
+| French | `fr` | [`fr_FR`](src/dictionaries/hyph_fr_FR.dic) | bi-blio-thèque |
+| German | `de` | [`de_DE`](src/dictionaries/hyph_de_DE.dic) | Wör-ter-buch |
+| Italian | `it` | [`it_IT`](src/dictionaries/hyph_it_IT.dic) | pro-gram-ma-zio-ne |
+| Russian | `ru` | [`ru_RU`](src/dictionaries/hyph_ru_RU.dic) | биб-лио-те-ка |
+| Spanish | `es` | [`es_ES`](src/dictionaries/hyph_es_ES.dic) | pro-gra-ma-ción |
+
+```rust
+#![dialect(Rust)]
+
+use zypher::{Catalog, Hyphenator};
+
+fn main() {
+    let mut catalog = Catalog::new();
+    assert_eq!(catalog.get("en").unwrap().inserted("computer"), "com-put-er");
+    assert_eq!(catalog.get("en-GB").unwrap().inserted("computer"), "com-puter");
+
+    // A one-word Dutch dictionary for this catalog only.
+    let nl = Hyphenator::from_dic("UTF-8\n.let1ter1gre1pen.").unwrap();
+    catalog.register("nl", nl).unwrap();
+    let dutch = catalog.get("nl-NL").unwrap();
+    assert_eq!(dutch.inserted("lettergrepen"), "let-ter-gre-pen");
+}
 ```
 
-Первая строка содержит `UTF-8`, дальше идёт по одному шаблону в нижнем регистре на строку. Точки обозначают границы слова. В каждом промежутке между буквами выбирается максимальная цифра из совпавших шаблонов. Нечётная цифра разрешает перенос, чётная запрещает.
+Lookup ignores case and treats `-` and `_` alike. It tries the full tag first, then drops one component at a time from the right. For example, `en-GB-variant` resolves to `en_GB`, while `en-CA` falls back to `en` and selects `en_US`.
 
-- Поддерживаются комментарии с `%` и `#`, записи `^^hh` и [замены Hunspell](https://github.com/hunspell/hyphen/blob/master/README.nonstandard). В записи `.as1sz/sz=sz,2,3` замена охватывает три буквы начиная со второй. Краткая запись `f1f/ff=f` заменяет всё совпадение без граничных точек.
-- В диапазоне замены, включая обе границы, должна быть ровно одна позиция с нечётным весом. Иначе словарь отклоняется с ошибкой `InvalidPattern`. Переносы вне этого диапазона остаются обычными. Для пересекающихся замен `inserted` применяет первую слева.
-- Директивы минимумов в файле игнорируются. Используйте `with_minima`. Крайние позиции исключены даже при нулевых минимумах.
-- Многоуровневые правила `NEXTLEVEL` и словари в других кодировках не поддерживаются.
-- Конструкторы возвращают `Result<Hyphenator, Error>`. Ошибки включают `UnknownLanguage`, `Io`, `UnsupportedEncoding`, `EmptyDictionary` и `InvalidPattern` с номером строки от 1.
+- `zypher::language_fallback(tag)` returns the canonical bundled code or `None`.
+- `catalog.register(tag, h)` adds or replaces a dictionary in that catalog. At each lookup step, a registration takes precedence over a bundled match. Register a full tag for a regional override or a short code for a language default.
+- `catalog.get(tag)` takes `&mut self` and returns a borrowed `&Hyphenator` on success. Finish using that reference before looking up another language in the same catalog.
 
-## Сборка и тесты
+## Custom dictionaries
 
-Нужны подготовленная среда Rattle для Linux x86-64 и Bazel. Ориентиром служит [ревизия Rattle 3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle). Для отдельной сборки Zypher по умолчанию ожидает каталог `source/rattle` с файлом `MODULE.bazel`. Если существующая копия Rattle расположена в другом месте, поправьте пути в [MODULE.bazel](MODULE.bazel) и [.bazelrc](.bazelrc).
+Use `Hyphenator::from_file(path)` to read a UTF-8 `.dic` file or `Hyphenator::from_dic(text)` to parse a string. You can use the result directly or register it in a catalog.
 
-Из корня Zypher выполните команды в подготовленной среде.
+Start the file with `UTF-8`, then write one lowercase pattern per line. This one-word dictionary marks all three breaks in `let-ter-gre-pen`.
+
+```text
+UTF-8
+.let1ter1gre1pen.
+```
+
+Dots anchor a pattern to word boundaries. When several patterns match, the highest digit at each position wins. Odd values allow a break and even values block it.
+
+- Blank lines and lines starting with `%` or `#` are ignored. The parser accepts `^^hh` hexadecimal escapes.
+- [Hunspell spelling changes](https://github.com/hunspell/hyphen/blob/master/README.nonstandard) can replace letters at a break. For example, `.as1sz/sz=sz,2,3` replaces three letters starting at the second letter, turning `asszony` into `asz-szony`. The short form `f1f/ff=f` replaces the entire match, excluding boundary dots.
+- A replacement span must contain exactly one odd-weight position, counting both edges. Other breaks outside the span stay unchanged. For overlapping replacements, `inserted` keeps the leftmost one.
+- Dictionary minimum-length directives are ignored. Set limits with `with_minima`. Word edges are always excluded, even when both minima are zero.
+- Only UTF-8 dictionaries with a single pattern level are supported. The parser rejects `NEXTLEVEL`.
+
+All three `Hyphenator` constructors return `Result<Hyphenator, Error>`. The [error variants](src/lib.rt) are `UnknownLanguage`, `Io`, `UnsupportedEncoding`, `EmptyDictionary` and `InvalidPattern(line)`. Line numbers start at 1 and include the encoding header.
+
+## Build and test
+
+The reference toolchain is [Rattle at 3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle) with [Bazel 9.3.1](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/.bazelversion) on x86-64 Linux with AVX2. Follow the [upstream setup guide](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#getting-started) to prepare Rattle first.
+
+Place the prepared `anthropics/rattle` checkout at `source/` so that `source/rattle/MODULE.bazel` exists. If you keep it elsewhere, adjust the paths in [MODULE.bazel](MODULE.bazel) and [.bazelrc](.bazelrc). From the root of Zypher, run these commands.
 
 ```sh
 bazel build //:zypher
@@ -135,7 +149,7 @@ bazel test //:zypher_test
 bazel run //examples:demo
 ```
 
-Ожидаемый вывод примера
+The [tests](src/tests.rt) cover locale fallback, cache overrides, Unicode positions, pattern priority and spelling changes. The [demo](examples/src/main.rt) should print the following output.
 
 ```text
 биб-лио-те-ка
@@ -145,15 +159,9 @@ Hyphen | ation
 Hy | phenation
 ```
 
-## Происхождение данных
+## License and dictionary sources
 
-Два словаря взяты без изменений из LibreOffice. Условия их распространения сохранены рядом с файлами.
+**No license has been selected for the Zypher source code.** The third-party dictionaries retain their own notices and terms.
 
-| Словарь | Исходный файл | Уведомление |
-| --- | --- | --- |
-| Русский | [hyph_ru_RU.dic](https://github.com/LibreOffice/dictionaries/blob/master/ru_RU/hyph_ru_RU.dic) | [README_ru_RU.txt](src/dictionaries/README_ru_RU.txt) |
-| Американский английский | [hyph_en_US.dic](https://github.com/LibreOffice/dictionaries/blob/master/en/hyph_en_US.dic) | [README_hyph_en_US.txt](src/dictionaries/README_hyph_en_US.txt) |
-
-Остальные словари получены из [tex-hyphen, ревизия 5684c0f](https://github.com/hyphenation/tex-hyphen/tree/5684c0f51c0b81133db2efbe60a408b4155a3ff5/hyph-utf8/tex/generic/hyph-utf8/patterns/tex). Шаблоны из `\patterns` записаны по одному на строку. Восемь исключений из британского `\hyphenation` преобразованы в шаблоны целых слов с весами 8 и 9. Уведомления авторов и условия MIT или MIT/X11 сохранены в заголовках файлов [en_GB](src/dictionaries/hyph_en_GB.dic), [es_ES](src/dictionaries/hyph_es_ES.dic), [fr_FR](src/dictionaries/hyph_fr_FR.dic), [de_DE](src/dictionaries/hyph_de_DE.dic) и [it_IT](src/dictionaries/hyph_it_IT.dic).
-
-Лицензия для кода Zypher пока не выбрана.
+- The US English and Russian dictionaries come unchanged from LibreOffice. See the [English source](https://github.com/LibreOffice/dictionaries/blob/master/en/hyph_en_US.dic) and [notice](src/dictionaries/README_hyph_en_US.txt), and the [Russian source](https://github.com/LibreOffice/dictionaries/blob/master/ru_RU/hyph_ru_RU.dic) and [notice](src/dictionaries/README_ru_RU.txt).
+- British English, French, German, Italian and Spanish patterns come from [tex-hyphen at 5684c0f](https://github.com/hyphenation/tex-hyphen/tree/5684c0f51c0b81133db2efbe60a408b4155a3ff5/hyph-utf8/tex/generic/hyph-utf8/patterns/tex). Each dictionary header includes the upstream file link, copyright and MIT or MIT/X11 terms. The conversion writes one pattern per line and encodes the eight British English exceptions as whole-word patterns with weights 8 and 9.
